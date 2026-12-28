@@ -48,11 +48,7 @@ npm run build
 
 The signed Android release APK is served directly from:
 
-```text
-public/PenForge.apk
-```
-
-The **Download and design now** button in the footer.
+**Download and design now** button in the footer.
 
 ## License
 
