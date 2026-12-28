@@ -52,7 +52,7 @@ The signed Android release APK is served directly from:
 public/PenForge.apk
 ```
 
-The **Download and design now** button in the footer checks for `/PenForge.apk` and triggers a direct `PenForge.apk` download. You can also pass a custom hosted URL via the `apkUrl` prop on `CinematicFooter`.
+The **Download and design now** button in the footer.
 
 ## License
 
