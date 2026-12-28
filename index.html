@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PenForge – Handwriting to Real Fonts Studio</title>
+    <meta
+      name="description"
+      content="Turn your handwriting into real .ttf fonts with PenForge. Explore 103 brushes, 63 chat styles, kaomoji packs, and stickers offline on Android."
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#0D0C0A" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="author" content="PenForge" />
+    <meta
+      name="keywords"
+      content="PenForge, handwriting to font, Android font maker, TTF export, offline font studio, custom calligraphy brushes, sticker maker, kaomoji, chat text styles"
+    />
+
+    <!-- Favicon & App Icons -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <!-- OpenGraph Social Card -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PenForge" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="PenForge – Handwriting to Real Fonts Studio" />
+    <meta
+      property="og:description"
+      content="Turn your handwriting into real .ttf fonts with PenForge. Explore 103 brushes, 63 chat styles, kaomoji packs, and stickers offline on Android."
+    />
+    <meta property="og:image" content="/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="PenForge offline Android handwriting-to-font studio app preview showcasing splash screen, brush library, and exact-font stickers."
+    />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="PenForge – Handwriting to Real Fonts Studio" />
+    <meta
+      name="twitter:description"
+      content="Turn your handwriting into real .ttf fonts with PenForge. Explore 103 brushes, 63 chat styles, kaomoji packs, and stickers offline on Android."
+    />
+    <meta name="twitter:image" content="/og-image.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="PenForge offline Android handwriting-to-font studio app preview showcasing splash screen, brush library, and exact-font stickers."
+    />
+
+    <!-- Dynamic Canonical & OpenGraph URL Resolution for SPA Hosting -->
+    <script>
+      (function () {
+        var pageUrl = window.location.origin + window.location.pathname;
+        var canonical = document.createElement('link');
+        canonical.setAttribute('rel', 'canonical');
+        canonical.setAttribute('href', pageUrl);
+        document.head.appendChild(canonical);
+
+        var ogUrl = document.createElement('meta');
+        ogUrl.setAttribute('property', 'og:url');
+        ogUrl.setAttribute('content', pageUrl);
+        document.head.appendChild(ogUrl);
+      })();
+    </script>
+
+    <!-- Structured Data (Schema.org SoftwareApplication) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "PenForge",
+        "alternateName": "PenForge – Handwriting to Real Fonts Studio",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Android",
+        "description": "Turn your handwriting into real .ttf fonts with PenForge. Explore 103 smooth brushes, photo-to-vector letter cropping, notebook proofs, 63 chat styles, 12 kaomoji packs, and exact-font stickers offline on Android.",
+        "image": "/og-image.jpg",
+        "downloadUrl": "/PenForge.apk",
+        "screenshot": [
+          "/screenshots/01-splash.jpg",
+          "/screenshots/02-brushes-pens.jpg",
+          "/screenshots/03-brushes-fx.jpg",
+          "/screenshots/04-letter-upload.jpg",
+          "/screenshots/05-proof-stickers.jpg",
+          "/screenshots/06-chat-styles.jpg",
+          "/screenshots/07-kaomoji-export.jpg"
+        ],
+        "featureList": [
+          "103 smooth calligraphy, paint, line, FX & glow, and deco brushes",
+          "Photo-to-vector handwritten alphabet sheet cropping",
+          "Real TrueType (.ttf) font compilation and export",
+          "63 copy-ready chat text styles",
+          "12 emoji, icon, and kaomoji packs",
+          "Exact-font transparent PNG sticker studio",
+          "100% private and offline on Android"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Lavishly+Yours&family=Sacramento&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#0D0C0A] text-[#EFE2CC] antialiased overflow-x-hidden overflow-y-auto select-none">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

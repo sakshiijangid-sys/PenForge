@@ -1,0 +1,6 @@
+{
+  "name": "PenForge — Cinematic Trailer",
+  "description": "An ultra-polished 3D widescreen cinematic trailer for PenForge, an offline Android handwriting-to-font studio crafted with Three.js, GSAP, and procedural audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
