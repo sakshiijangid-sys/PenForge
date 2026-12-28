@@ -1,4 +1,21 @@
 import * as THREE from 'three';
+import type { PerformanceProfile } from './performanceProfile';
+
+function configureTexture(
+  tex: THREE.CanvasTexture,
+  maxAniso: number,
+  useMipmaps: boolean,
+  isColor = false,
+): THREE.CanvasTexture {
+  if (isColor) {
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  tex.anisotropy = maxAniso;
+  tex.generateMipmaps = useMipmaps;
+  tex.minFilter = useMipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
 
 export interface ProceduralTexturePack {
   walnutMap: THREE.CanvasTexture;
@@ -36,9 +53,9 @@ function mulberry32(seed: number): () => number {
  * High-resolution 2048px American black walnut tabletop with cathedral rings,
  * fine open wood pores, subtle satin-oil roughness variation, and beveled plank seams.
  */
-function createWalnutTextures(maxAniso: number) {
-  const w = 1536;
-  const h = 1536;
+function createWalnutTextures(maxAniso: number, size: number, useMipmaps: boolean) {
+  const w = size;
+  const h = size;
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = w;
   colorCanvas.height = h;
@@ -148,8 +165,9 @@ function createWalnutTextures(maxAniso: number) {
     rCtx.fillRect(0, py, w, 3);
   }
 
-  // Dense microscopic open walnut pores
-  for (let i = 0; i < 9500; i++) {
+  // Dense microscopic open walnut pores (scaled by texture size for fast mobile startup)
+  const poreCount = w <= 512 ? 2400 : 5200;
+  for (let i = 0; i < poreCount; i++) {
     const x = rng() * w;
     const y = rng() * h;
     const len = 3 + rng() * 18;
@@ -168,15 +186,9 @@ function createWalnutTextures(maxAniso: number) {
   cCtx.fillStyle = vig;
   cCtx.fillRect(0, 0, w, h);
 
-  const walnutMap = new THREE.CanvasTexture(colorCanvas);
-  walnutMap.colorSpace = THREE.SRGBColorSpace;
-  walnutMap.anisotropy = maxAniso;
-
-  const walnutRoughness = new THREE.CanvasTexture(roughCanvas);
-  walnutRoughness.anisotropy = maxAniso;
-
-  const walnutBump = new THREE.CanvasTexture(bumpCanvas);
-  walnutBump.anisotropy = maxAniso;
+  const walnutMap = configureTexture(new THREE.CanvasTexture(colorCanvas), maxAniso, useMipmaps, true);
+  const walnutRoughness = configureTexture(new THREE.CanvasTexture(roughCanvas), maxAniso, useMipmaps, false);
+  const walnutBump = configureTexture(new THREE.CanvasTexture(bumpCanvas), maxAniso, useMipmaps, false);
 
   return { walnutMap, walnutRoughness, walnutBump };
 }
@@ -184,9 +196,9 @@ function createWalnutTextures(maxAniso: number) {
 /**
  * Full-grain dark espresso saddle leather desk blotter with subtle stitched border.
  */
-function createLeatherTextures(maxAniso: number) {
-  const w = 1024;
-  const h = 640;
+function createLeatherTextures(maxAniso: number, width: number, useMipmaps: boolean) {
+  const w = width;
+  const h = Math.round(width * 0.625);
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -210,8 +222,9 @@ function createLeatherTextures(maxAniso: number) {
   rCtx.fillStyle = '#C8C8C8';
   rCtx.fillRect(0, 0, w, h);
 
-  // Pebble grain cells with matching satin-peak / matte-crease roughness
-  for (let i = 0; i < 16000; i++) {
+  // Pebble grain cells scaled by resolution
+  const pebbleCount = w <= 512 ? 4200 : 12000;
+  for (let i = 0; i < pebbleCount; i++) {
     const x = rng() * w;
     const y = rng() * h;
     const rad = 1.1 + rng() * 2.1;
@@ -256,15 +269,9 @@ function createLeatherTextures(maxAniso: number) {
   ctx.stroke();
   ctx.restore();
 
-  const leatherMap = new THREE.CanvasTexture(c);
-  leatherMap.colorSpace = THREE.SRGBColorSpace;
-  leatherMap.anisotropy = maxAniso;
-
-  const leatherRoughness = new THREE.CanvasTexture(r);
-  leatherRoughness.anisotropy = maxAniso;
-
-  const leatherBump = new THREE.CanvasTexture(b);
-  leatherBump.anisotropy = maxAniso;
+  const leatherMap = configureTexture(new THREE.CanvasTexture(c), maxAniso, useMipmaps, true);
+  const leatherRoughness = configureTexture(new THREE.CanvasTexture(r), maxAniso, useMipmaps, false);
+  const leatherBump = configureTexture(new THREE.CanvasTexture(b), maxAniso, useMipmaps, false);
 
   return { leatherMap, leatherRoughness, leatherBump };
 }
@@ -273,8 +280,7 @@ function createLeatherTextures(maxAniso: number) {
  * Fine anisotropic brushed-metal roughness & micro-bump maps (linear space)
  * so anodized obsidian frames and bronze chamfers scatter light realistically.
  */
-function createBrushedMetalTextures(maxAniso: number) {
-  const size = 512;
+function createBrushedMetalTextures(maxAniso: number, size: number, useMipmaps: boolean) {
   const rCanvas = document.createElement('canvas');
   rCanvas.width = size;
   rCanvas.height = size;
@@ -291,7 +297,8 @@ function createBrushedMetalTextures(maxAniso: number) {
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 4200; i++) {
+  const brushCount = size <= 256 ? 1200 : 3200;
+  for (let i = 0; i < brushCount; i++) {
     const y = rng() * size;
     const x = rng() * size;
     const len = 45 + rng() * 190;
@@ -312,17 +319,15 @@ function createBrushedMetalTextures(maxAniso: number) {
     }
   }
 
-  const metalRoughness = new THREE.CanvasTexture(rCanvas);
+  const metalRoughness = configureTexture(new THREE.CanvasTexture(rCanvas), maxAniso, useMipmaps, false);
   metalRoughness.wrapS = THREE.RepeatWrapping;
   metalRoughness.wrapT = THREE.RepeatWrapping;
   metalRoughness.repeat.set(2, 2);
-  metalRoughness.anisotropy = maxAniso;
 
-  const metalBump = new THREE.CanvasTexture(bCanvas);
+  const metalBump = configureTexture(new THREE.CanvasTexture(bCanvas), maxAniso, useMipmaps, false);
   metalBump.wrapS = THREE.RepeatWrapping;
   metalBump.wrapT = THREE.RepeatWrapping;
   metalBump.repeat.set(2, 2);
-  metalBump.anisotropy = maxAniso;
 
   return { metalRoughness, metalBump };
 }
@@ -330,8 +335,7 @@ function createBrushedMetalTextures(maxAniso: number) {
 /**
  * Cotton rag paper micro-fiber roughness map (linear space) to break up grazing flatness.
  */
-function createPaperRoughnessTexture(maxAniso: number): THREE.CanvasTexture {
-  const size = 512;
+function createPaperRoughnessTexture(maxAniso: number, size: number, useMipmaps: boolean): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
@@ -341,17 +345,17 @@ function createPaperRoughnessTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = '#DCDCDC';
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 6500; i++) {
+  const fiberCount = size <= 256 ? 1800 : 4200;
+  for (let i = 0; i < fiberCount; i++) {
     const x = rng() * size;
     const y = rng() * size;
     const v = Math.round(196 + rng() * 52);
     ctx.fillStyle = `rgba(${v},${v},${v},0.22)`;
     ctx.fillRect(x, y, 2 + rng() * 5, 1.5);
   }
-  const tex = new THREE.CanvasTexture(c);
+  const tex = configureTexture(new THREE.CanvasTexture(c), maxAniso, useMipmaps, false);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = maxAniso;
   return tex;
 }
 
@@ -359,9 +363,9 @@ function createPaperRoughnessTexture(maxAniso: number): THREE.CanvasTexture {
  * Matte dark limewash plaster backdrop wall texture so the background feels like a
  * real architectural design studio instead of an empty black void.
  */
-function createStudioWallTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+function createStudioWallTexture(maxAniso: number, width: number): THREE.CanvasTexture {
+  const w = width;
+  const h = Math.round(width * 0.5);
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -376,7 +380,8 @@ function createStudioWallTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillRect(0, 0, w, h);
 
   // Subtle limewash brush mottling
-  for (let i = 0; i < 650; i++) {
+  const mottles = w <= 512 ? 220 : 480;
+  for (let i = 0; i < mottles; i++) {
     const x = rng() * w;
     const y = rng() * h;
     const rx = 40 + rng() * 140;
@@ -399,10 +404,8 @@ function createStudioWallTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = sunCast;
   ctx.fillRect(0, 0, w, h);
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  return tex;
+  // Wall gradient never needs mipmaps
+  return configureTexture(new THREE.CanvasTexture(c), maxAniso, false, true);
 }
 
 // Exact normalized coordinates matching /assets/aistudio/image_b4f807d2.png (700x700 floral A-Z sheet)
@@ -531,9 +534,9 @@ function createHandwrittenSheetCanvas(onLoaded?: () => void): HTMLCanvasElement 
  * featuring asymmetric trailing/leading edges, dense layered barbules, natural V-splits,
  * wispy downy base plumes, taupe-brown mottled tip shading, and matching bump map.
  */
-function createRealisticFeatherTextures(maxAniso: number) {
-  const w = 768;
-  const h = 1600;
+function createRealisticFeatherTextures(maxAniso: number, width: number, useMipmaps: boolean) {
+  const w = width;
+  const h = Math.round(width * 2);
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = w;
   colorCanvas.height = h;
@@ -719,15 +722,9 @@ function createRealisticFeatherTextures(maxAniso: number) {
   aCtx.lineTo(cx, h - 10);
   aCtx.stroke();
 
-  const featherMap = new THREE.CanvasTexture(colorCanvas);
-  featherMap.colorSpace = THREE.SRGBColorSpace;
-  featherMap.anisotropy = maxAniso;
-
-  const featherAlpha = new THREE.CanvasTexture(alphaCanvas);
-  featherAlpha.anisotropy = maxAniso;
-
-  const featherBump = new THREE.CanvasTexture(bumpCanvas);
-  featherBump.anisotropy = maxAniso;
+  const featherMap = configureTexture(new THREE.CanvasTexture(colorCanvas), maxAniso, useMipmaps, true);
+  const featherAlpha = configureTexture(new THREE.CanvasTexture(alphaCanvas), maxAniso, useMipmaps, false);
+  const featherBump = configureTexture(new THREE.CanvasTexture(bumpCanvas), maxAniso, useMipmaps, false);
 
   return { featherMap, featherAlpha, featherBump };
 }
@@ -744,11 +741,20 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   g.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  return new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(c);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
 }
 
-function createAppIconTexture(maxAniso: number): THREE.CanvasTexture {
-  const s = 512;
+function createAppIconTexture(
+  maxAniso: number,
+  size: number,
+  useMipmaps: boolean,
+  onLoaded?: () => void,
+): THREE.CanvasTexture {
+  const s = size;
   const c = document.createElement('canvas');
   c.width = s;
   c.height = s;
@@ -762,9 +768,7 @@ function createAppIconTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.roundRect(78, 78, s - 156, s - 156, 62);
   ctx.fill();
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
+  const tex = configureTexture(new THREE.CanvasTexture(c), maxAniso, useMipmaps, true);
 
   const img = new Image();
   img.crossOrigin = 'anonymous';
@@ -778,30 +782,42 @@ function createAppIconTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.clearRect(0, 0, s, s);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, s, s);
     tex.needsUpdate = true;
+    onLoaded?.();
   };
   img.src = '/assets/aistudio/step_1_media_0_28744bb3.png';
 
   return tex;
 }
 
-export function createProceduralAssets(renderer: THREE.WebGLRenderer): ProceduralTexturePack {
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const { walnutMap, walnutRoughness, walnutBump } = createWalnutTextures(maxAniso);
-  const { leatherMap, leatherRoughness, leatherBump } = createLeatherTextures(maxAniso);
-  const { metalRoughness, metalBump } = createBrushedMetalTextures(maxAniso);
-  const paperRoughness = createPaperRoughnessTexture(maxAniso);
-  const wallMap = createStudioWallTexture(maxAniso);
+export function createProceduralAssets(
+  renderer: THREE.WebGLRenderer,
+  profile: PerformanceProfile,
+  onAssetLoaded?: () => void,
+): ProceduralTexturePack {
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), profile.anisotropyCap);
+  const texSize = profile.maxTextureSize; // 512 on mobile/low, 1024 on desktop
+  const smallSize = texSize <= 512 ? 256 : 512;
+  const useMipmaps = profile.useStaticMipmaps;
+
+  const { walnutMap, walnutRoughness, walnutBump } = createWalnutTextures(maxAniso, texSize, useMipmaps);
+  const { leatherMap, leatherRoughness, leatherBump } = createLeatherTextures(maxAniso, texSize, useMipmaps);
+  const { metalRoughness, metalBump } = createBrushedMetalTextures(maxAniso, smallSize, useMipmaps);
+  const paperRoughness = createPaperRoughnessTexture(maxAniso, smallSize, useMipmaps);
+  const wallMap = createStudioWallTexture(maxAniso, texSize);
   let sheetMap!: THREE.CanvasTexture;
   const sheetCanvas = createHandwrittenSheetCanvas(() => {
     if (sheetMap) sheetMap.needsUpdate = true;
+    onAssetLoaded?.();
   });
-  sheetMap = new THREE.CanvasTexture(sheetCanvas);
-  sheetMap.colorSpace = THREE.SRGBColorSpace;
-  sheetMap.anisotropy = maxAniso;
+  sheetMap = configureTexture(new THREE.CanvasTexture(sheetCanvas), maxAniso, useMipmaps, true);
 
-  const { featherMap, featherAlpha, featherBump } = createRealisticFeatherTextures(maxAniso);
+  const { featherMap, featherAlpha, featherBump } = createRealisticFeatherTextures(
+    maxAniso,
+    texSize <= 512 ? 384 : 512,
+    useMipmaps,
+  );
   const contactShadowMap = createContactShadowTexture();
-  const appIconMap = createAppIconTexture(maxAniso);
+  const appIconMap = createAppIconTexture(maxAniso, smallSize, useMipmaps, onAssetLoaded);
 
   return {
     walnutMap,

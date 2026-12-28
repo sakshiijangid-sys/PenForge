@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { PerformanceProfile } from './performanceProfile';
 import type { ProceduralTexturePack } from './proceduralAssets';
 
 export const DESK_SURFACE_Y = 0.0;
@@ -73,46 +75,76 @@ export function buildStudioRig(
   assets: ProceduralTexturePack,
   phoneTexture: THREE.CanvasTexture,
   tabletTexture: THREE.CanvasTexture,
-  isSoftwareGl: boolean,
+  profile: PerformanceProfile,
 ): StudioRig {
   const disposables: Array<{ dispose: () => void }> = [];
+  const isLowPoly = profile.geometryQuality === 'low';
+  const usePhysical = profile.usePhysicalMaterials;
+  const curveSegs = isLowPoly ? 10 : 22;
+  const bevelSegs = isLowPoly ? 2 : 4;
 
   // Shared calibrated PBR material palette (dark satin anodized finish — crisp, low glare)
-  const bronzeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x997d56,
-    metalness: 0.88,
-    roughness: 0.56,
-    roughnessMap: assets.metalRoughness,
-    bumpMap: assets.metalBump,
-    bumpScale: 0.004,
-    clearcoat: 0.1,
-    clearcoatRoughness: 0.42,
-    envMapIntensity: 0.46,
-    anisotropy: isSoftwareGl ? 0 : 0.55,
-    anisotropyRotation: Math.PI / 2,
-  });
-  const obsidianFrameMat = new THREE.MeshPhysicalMaterial({
-    color: 0x110f0d,
-    metalness: 0.84,
-    roughness: 0.5,
-    roughnessMap: assets.metalRoughness,
-    bumpMap: assets.metalBump,
-    bumpScale: 0.0025,
-    clearcoat: 0.22,
-    clearcoatRoughness: 0.36,
-    envMapIntensity: 0.4,
-    anisotropy: isSoftwareGl ? 0 : 0.28,
-  });
-  const backGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b0a08,
-    metalness: 0.28,
-    roughness: 0.28,
-    roughnessMap: assets.metalRoughness,
-    clearcoat: 0.42,
-    clearcoatRoughness: 0.2,
-    envMapIntensity: 0.36,
-  });
-  // Ultra-subtle grazing-angle Fresnel glass whisper (zero shine or washout on UI)
+  const bronzeMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x997d56,
+        metalness: 0.88,
+        roughness: 0.56,
+        roughnessMap: assets.metalRoughness,
+        bumpMap: assets.metalBump,
+        bumpScale: 0.004,
+        clearcoat: 0.1,
+        clearcoatRoughness: 0.42,
+        envMapIntensity: 0.46,
+        anisotropy: profile.isSoftwareGl ? 0 : 0.55,
+        anisotropyRotation: Math.PI / 2,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x997d56,
+        metalness: 0.82,
+        roughness: 0.56,
+        roughnessMap: assets.metalRoughness,
+        envMapIntensity: 0.46,
+      });
+
+  const obsidianFrameMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x110f0d,
+        metalness: 0.84,
+        roughness: 0.5,
+        roughnessMap: assets.metalRoughness,
+        bumpMap: assets.metalBump,
+        bumpScale: 0.0025,
+        clearcoat: 0.22,
+        clearcoatRoughness: 0.36,
+        envMapIntensity: 0.4,
+        anisotropy: profile.isSoftwareGl ? 0 : 0.28,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x110f0d,
+        metalness: 0.78,
+        roughness: 0.5,
+        roughnessMap: assets.metalRoughness,
+        envMapIntensity: 0.4,
+      });
+
+  const backGlassMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x0b0a08,
+        metalness: 0.28,
+        roughness: 0.28,
+        roughnessMap: assets.metalRoughness,
+        clearcoat: 0.42,
+        clearcoatRoughness: 0.2,
+        envMapIntensity: 0.36,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x0b0a08,
+        metalness: 0.25,
+        roughness: 0.32,
+        envMapIntensity: 0.36,
+      });
+
+  // Ultra-subtle grazing-angle Fresnel glass whisper (desktop only — skipped on mobile for zero overdraw)
   const glassFilmMat = new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(0xe8d8be) },
@@ -164,11 +196,16 @@ export function buildStudioRig(
   const backdropMaterials: Array<THREE.MeshBasicMaterial | THREE.MeshStandardMaterial> = [];
 
   // Smooth procedural tonal studio sweep (warm espresso-bronze horizon glow -> obsidian edges)
+  const cycSize = isLowPoly ? 512 : 1024;
   const cycCanvas = document.createElement('canvas');
-  cycCanvas.width = 1024;
-  cycCanvas.height = 1024;
+  cycCanvas.width = cycSize;
+  cycCanvas.height = cycSize;
   const cctx = cycCanvas.getContext('2d');
   if (cctx) {
+    cctx.save();
+    if (cycSize !== 1024) {
+      cctx.scale(cycSize / 1024, cycSize / 1024);
+    }
     cctx.fillStyle = '#0a0908';
     cctx.fillRect(0, 0, 1024, 1024);
 
@@ -195,13 +232,17 @@ export function buildStudioRig(
     topHalo.addColorStop(1.0, 'rgba(203, 178, 138, 0.0)');
     cctx.fillStyle = topHalo;
     cctx.fillRect(0, 0, 1024, 1024);
+    cctx.restore();
   }
   const cycTex = new THREE.CanvasTexture(cycCanvas);
   cycTex.colorSpace = THREE.SRGBColorSpace;
+  cycTex.generateMipmaps = false;
+  cycTex.minFilter = THREE.LinearFilter;
+  cycTex.magFilter = THREE.LinearFilter;
   cycTex.needsUpdate = true;
 
   // Slightly concave seamless cyclorama screen spanning full camera travel
-  const wallGeo = new THREE.PlaneGeometry(66, 30, 32, 18);
+  const wallGeo = new THREE.PlaneGeometry(66, 30, isLowPoly ? 16 : 28, isLowPoly ? 10 : 16);
   const wp = wallGeo.attributes.position;
   for (let i = 0; i < wp.count; i++) {
     const wx = wp.getX(i);
@@ -236,13 +277,13 @@ export function buildStudioRig(
     opacity: 0.1,
     depthWrite: false,
   });
-  const outerRingGeo = new THREE.TorusGeometry(6.8, 0.022, 16, 128);
+  const outerRingGeo = new THREE.TorusGeometry(6.8, 0.022, isLowPoly ? 8 : 14, isLowPoly ? 48 : 96);
   const outerRing = new THREE.Mesh(outerRingGeo, slatMat);
   outerRing.position.set(0.6, 2.5, -8.8);
   outerRing.renderOrder = -1;
   parallaxGroup.add(outerRing);
 
-  const innerRingGeo = new THREE.TorusGeometry(4.4, 0.015, 16, 96);
+  const innerRingGeo = new THREE.TorusGeometry(4.4, 0.015, isLowPoly ? 8 : 12, isLowPoly ? 36 : 72);
   const innerRingMat = new THREE.MeshBasicMaterial({
     color: 0xcbb28a,
     transparent: true,
@@ -256,19 +297,22 @@ export function buildStudioRig(
 
   // Soft wide ambient horizon disc catching subtle depth drift
   const glowCanvas = document.createElement('canvas');
-  glowCanvas.width = 512;
-  glowCanvas.height = 512;
+  glowCanvas.width = 256;
+  glowCanvas.height = 256;
   const gctx = glowCanvas.getContext('2d');
   if (gctx) {
-    const grad = gctx.createRadialGradient(256, 256, 12, 256, 256, 252);
+    const grad = gctx.createRadialGradient(128, 128, 6, 128, 128, 126);
     grad.addColorStop(0.0, 'rgba(232, 216, 190, 0.18)');
     grad.addColorStop(0.45, 'rgba(203, 178, 138, 0.07)');
     grad.addColorStop(1.0, 'rgba(13, 12, 10, 0.0)');
     gctx.fillStyle = grad;
-    gctx.fillRect(0, 0, 512, 512);
+    gctx.fillRect(0, 0, 256, 256);
   }
   const glowTex = new THREE.CanvasTexture(glowCanvas);
   glowTex.colorSpace = THREE.SRGBColorSpace;
+  glowTex.generateMipmaps = false;
+  glowTex.minFilter = THREE.LinearFilter;
+  glowTex.magFilter = THREE.LinearFilter;
   const horizonDiscGeo = new THREE.PlaneGeometry(18, 18);
   const horizonDiscMat = new THREE.MeshBasicMaterial({
     map: glowTex,
@@ -281,8 +325,8 @@ export function buildStudioRig(
   horizonDisc.renderOrder = -1;
   parallaxGroup.add(horizonDisc);
 
-  // Subtle warm atmospheric studio dust motes drifting softly in key light
-  const dustCount = 96;
+  // Subtle warm atmospheric studio dust motes (count scaled by PerformanceProfile)
+  const dustCount = profile.dustCount;
   const dustPositions = new Float32Array(dustCount * 3);
   const dustSeeds = new Float32Array(dustCount);
   const dustSizes = new Float32Array(dustCount);
@@ -308,7 +352,7 @@ export function buildStudioRig(
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: 1 },
-      uPixelRatio: { value: isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, profile.dprCap) },
       uColor: { value: new THREE.Color(0xdcc39b) },
     },
     vertexShader: /* glsl */ `
@@ -445,69 +489,81 @@ export function buildStudioRig(
     new THREE.Vector2(0.22, 0.68),
   ];
   const inkGlassGeo = new THREE.LatheGeometry(inkProfile, 8);
-  const inkGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf4eee2,
-    metalness: 0.02,
-    roughness: 0.05,
-    transmission: isSoftwareGl ? 0 : 0.92,
-    transparent: true,
-    opacity: isSoftwareGl ? 0.44 : 1,
-    thickness: 0.78,
-    ior: 1.56,
-    attenuationColor: new THREE.Color(0xcab693),
-    attenuationDistance: 1.6,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 1.05,
-    depthWrite: false,
-  });
+  const inkGlassMat = profile.useTransmission
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0xf4eee2,
+        metalness: 0.02,
+        roughness: 0.05,
+        transmission: 0.92,
+        transparent: true,
+        opacity: 1,
+        thickness: 0.78,
+        ior: 1.56,
+        attenuationColor: new THREE.Color(0xcab693),
+        attenuationDistance: 1.6,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        envMapIntensity: 1.05,
+        depthWrite: false,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0xe6dac4,
+        metalness: 0.15,
+        roughness: 0.12,
+        transparent: true,
+        opacity: 0.44,
+        envMapIntensity: 0.72,
+        depthWrite: false,
+      });
   const inkGlassMesh = new THREE.Mesh(inkGlassGeo, inkGlassMat);
-  inkGlassMesh.castShadow = true;
+  inkGlassMesh.castShadow = profile.enableShadows;
   inkGlassMesh.renderOrder = 2;
   inkwellGroup.add(inkGlassMesh);
 
   // Inner dark espresso fountain ink liquid + crisp glossy meniscus ring
-  const inkLiquidGeo = new THREE.CylinderGeometry(0.49, 0.51, 0.36, 16);
-  const inkLiquidMat = new THREE.MeshPhysicalMaterial({
-    color: 0x090605,
-    roughness: 0.04,
-    metalness: 0.15,
-    clearcoat: 1.0,
-  });
+  const inkLiquidGeo = new THREE.CylinderGeometry(0.49, 0.51, 0.36, isLowPoly ? 10 : 16);
+  const inkLiquidMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x090605,
+        roughness: 0.04,
+        metalness: 0.15,
+        clearcoat: 1.0,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x090605,
+        roughness: 0.12,
+        metalness: 0.2,
+      });
   const inkLiquidMesh = new THREE.Mesh(inkLiquidGeo, inkLiquidMat);
   inkLiquidMesh.position.y = 0.25;
   inkLiquidMesh.renderOrder = 1;
   inkwellGroup.add(inkLiquidMesh);
 
-  // Cork neck ring inside lip
-  const corkGeo = new THREE.CylinderGeometry(0.23, 0.22, 0.09, 16);
-  const corkMat = new THREE.MeshStandardMaterial({
-    color: 0x59422e,
-    roughness: 0.92,
-    metalness: 0.0,
-  });
+  // Cork neck ring inside lip (lightweight MeshLambertMaterial for matte diffuse cork)
+  const corkGeo = new THREE.CylinderGeometry(0.23, 0.22, 0.09, isLowPoly ? 10 : 14);
+  const corkMat = new THREE.MeshLambertMaterial({ color: 0x59422e });
   const corkRing = new THREE.Mesh(corkGeo, corkMat);
   corkRing.position.y = 0.8;
   inkwellGroup.add(corkRing);
 
   // Brushed antique brass threaded collar ring
-  const collarGeo = new THREE.TorusGeometry(0.305, 0.032, 12, 32);
+  const collarGeo = new THREE.TorusGeometry(0.305, 0.032, isLowPoly ? 8 : 12, isLowPoly ? 18 : 28);
   const collarMesh = new THREE.Mesh(collarGeo, bronzeMat);
   collarMesh.rotation.x = Math.PI / 2;
   collarMesh.position.y = 0.76;
   inkwellGroup.add(collarMesh);
 
-  // Knurled antique-brass cap resting beside the inkwell
-  const capGroup = new THREE.Group();
-  const capBaseGeo = new THREE.CylinderGeometry(0.25, 0.26, 0.17, 24);
-  const capTopGeo = new THREE.CylinderGeometry(0.22, 0.25, 0.04, 24);
-  const capBase = new THREE.Mesh(capBaseGeo, bronzeMat);
-  const capTop = new THREE.Mesh(capTopGeo, bronzeMat);
-  capTop.position.y = 0.1;
-  capBase.castShadow = true;
-  capGroup.add(capBase, capTop);
-  capGroup.position.set(0.92, 0.09, 0.44);
-  inkwellGroup.add(capGroup);
+  // Knurled antique-brass cap merged into 1 single draw call via mergeGeometries
+  const capBasePart = new THREE.CylinderGeometry(0.25, 0.26, 0.17, isLowPoly ? 12 : 20);
+  const capTopPart = new THREE.CylinderGeometry(0.22, 0.25, 0.04, isLowPoly ? 12 : 20);
+  capTopPart.translate(0, 0.1, 0);
+  const capGeo = mergeGeometries([capBasePart, capTopPart], false)!;
+  capBasePart.dispose();
+  capTopPart.dispose();
+  const capMesh = new THREE.Mesh(capGeo, bronzeMat);
+  capMesh.castShadow = profile.enableShadows;
+  capMesh.position.set(0.92, 0.09, 0.44);
+  inkwellGroup.add(capMesh);
 
   disposables.push(
     shadowDiscGeo,
@@ -518,8 +574,7 @@ export function buildStudioRig(
     corkGeo,
     corkMat,
     collarGeo,
-    capBaseGeo,
-    capTopGeo,
+    capGeo,
   );
 
   // ── 4. SCULPTED MATTE-OBSIDIAN QUILL (Pivoted EXACTLY at Nib Tip inside Inkwell) ──
@@ -537,7 +592,7 @@ export function buildStudioRig(
     new THREE.Vector3(0.42, 2.86, -0.2),
   ];
   const rachisCurve = new THREE.CatmullRomCurve3(rachisPoints);
-  const rachisGeo = new THREE.TubeGeometry(rachisCurve, 44, 0.028, 10, false);
+  const rachisGeo = new THREE.TubeGeometry(rachisCurve, isLowPoly ? 20 : 38, 0.028, isLowPoly ? 6 : 10, false);
   const rPos = rachisGeo.attributes.position;
   for (let i = 0; i < rPos.count; i++) {
     const py = rPos.getY(i);
@@ -555,24 +610,36 @@ export function buildStudioRig(
   rachisGeo.computeVertexNormals();
   rachisGeo.computeBoundingSphere();
 
-  const rachisMat = new THREE.MeshPhysicalMaterial({
-    color: 0x12100e,
-    roughness: 0.34,
-    metalness: 0.18,
-    clearcoat: 0.52,
-  });
+  const rachisMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x12100e,
+        roughness: 0.34,
+        metalness: 0.18,
+        clearcoat: 0.52,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x12100e,
+        roughness: 0.38,
+        metalness: 0.2,
+      });
   const rachisMesh = new THREE.Mesh(rachisGeo, rachisMat);
-  rachisMesh.castShadow = true;
+  rachisMesh.castShadow = profile.enableShadows;
   quillBody.add(rachisMesh);
 
   // Dark matte collar matching the exact app icon quill neck
-  const ferruleGeo = new THREE.CylinderGeometry(0.036, 0.048, 0.24, 20);
-  const ferruleMat = new THREE.MeshPhysicalMaterial({
-    color: 0x100e0c,
-    roughness: 0.28,
-    metalness: 0.65,
-    clearcoat: 0.4,
-  });
+  const ferruleGeo = new THREE.CylinderGeometry(0.036, 0.048, 0.24, isLowPoly ? 10 : 18);
+  const ferruleMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x100e0c,
+        roughness: 0.28,
+        metalness: 0.65,
+        clearcoat: 0.4,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x100e0c,
+        roughness: 0.32,
+        metalness: 0.62,
+      });
   const ferruleMesh = new THREE.Mesh(ferruleGeo, ferruleMat);
   ferruleMesh.position.set(0.008, 0.16, -0.004);
   quillBody.add(ferruleMesh);
@@ -592,14 +659,15 @@ export function buildStudioRig(
     bevelEnabled: true,
     bevelThickness: 0.003,
     bevelSize: 0.003,
-    bevelSegments: 2,
+    bevelSegments: isLowPoly ? 1 : 2,
+    curveSegments: isLowPoly ? 6 : 12,
   });
   const nibMesh = new THREE.Mesh(nibGeo, ferruleMat);
   nibMesh.position.set(0, 0.0, -0.005);
   quillBody.add(nibMesh);
 
   // Aerodynamically spoon-curved 3D matte obsidian feather vane
-  const vaneGeo = new THREE.PlaneGeometry(1.14, 2.48, 16, 44);
+  const vaneGeo = new THREE.PlaneGeometry(1.14, 2.48, isLowPoly ? 8 : 16, isLowPoly ? 18 : 38);
   const vp = vaneGeo.attributes.position;
   for (let i = 0; i < vp.count; i++) {
     const px = vp.getX(i);
@@ -617,25 +685,36 @@ export function buildStudioRig(
   vaneGeo.computeVertexNormals();
   vaneGeo.computeBoundingSphere();
 
-  const vaneMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9b9288,
-    map: assets.featherMap,
-    alphaMap: assets.featherAlpha,
-    bumpMap: assets.featherBump,
-    bumpScale: 0.036,
-    transparent: true,
-    alphaTest: 0.18,
-    side: THREE.DoubleSide,
-    roughness: 0.48,
-    metalness: 0.1,
-    sheen: 0.55,
-    sheenRoughness: 0.45,
-    sheenColor: new THREE.Color(0x6b5c4a),
-  });
+  const vaneMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x9b9288,
+        map: assets.featherMap,
+        alphaMap: assets.featherAlpha,
+        bumpMap: assets.featherBump,
+        bumpScale: 0.036,
+        transparent: true,
+        alphaTest: 0.18,
+        side: THREE.DoubleSide,
+        roughness: 0.48,
+        metalness: 0.1,
+        sheen: 0.55,
+        sheenRoughness: 0.45,
+        sheenColor: new THREE.Color(0x6b5c4a),
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0x9b9288,
+        map: assets.featherMap,
+        alphaMap: assets.featherAlpha,
+        transparent: true,
+        alphaTest: 0.18,
+        side: THREE.DoubleSide,
+        roughness: 0.55,
+        metalness: 0.08,
+      });
   const vaneMesh = new THREE.Mesh(vaneGeo, vaneMat);
   vaneMesh.position.set(0.05, 1.88, -0.02);
   vaneMesh.rotation.y = 0.28;
-  vaneMesh.castShadow = true;
+  vaneMesh.castShadow = profile.enableShadows;
   quillBody.add(vaneMesh);
 
   // Lock quill directly inside the inkwell mouth so nib sits submerged in liquid ink
@@ -645,33 +724,33 @@ export function buildStudioRig(
 
   disposables.push(rachisGeo, rachisMat, ferruleGeo, ferruleMat, nibGeo, vaneGeo, vaneMat);
 
-  // ── 5. THICK STACK OF COTTON RAG LINEN PAPER SHEETS (Strictly Non-Intersecting) ──
+  // ── 5. THICK STACK OF COTTON RAG LINEN PAPER SHEETS (Merged & Strictly Non-Intersecting) ──
   const paperGroup = new THREE.Group();
-  const baseSheetMat = new THREE.MeshStandardMaterial({
+  // Lightweight MeshLambertMaterial for matte cotton rag base sheets (zero specular cost)
+  const baseSheetMat = new THREE.MeshLambertMaterial({
     color: 0xbfae94,
     emissive: 0x16110c,
     emissiveIntensity: 0.06,
-    roughness: 0.96,
-    metalness: 0.0,
   });
   const sheetThickness = 0.012;
-  const stackGeo = new THREE.BoxGeometry(3.22, sheetThickness, 4.28);
-  // Strictly stacked bottom-to-top with zero overlap:
+  // Strictly stacked bottom-to-top with zero overlap, merged into 1 single draw call:
   // Sheet 1 spans [0.000, 0.012], Sheet 2 spans [0.014, 0.026]
-  [
-    { x: 0.07, y: 0.006, z: -0.04, rot: 0.03 },
-    { x: -0.05, y: 0.02, z: 0.03, rot: -0.022 },
-  ].forEach((s) => {
-    const sh = new THREE.Mesh(stackGeo, baseSheetMat);
-    sh.position.set(s.x, s.y, s.z);
-    sh.rotation.y = s.rot;
-    sh.receiveShadow = true;
-    sh.castShadow = true;
-    paperGroup.add(sh);
-  });
+  const sh1 = new THREE.BoxGeometry(3.22, sheetThickness, 4.28);
+  sh1.rotateY(0.03);
+  sh1.translate(0.07, 0.006, -0.04);
+  const sh2 = new THREE.BoxGeometry(3.22, sheetThickness, 4.28);
+  sh2.rotateY(-0.022);
+  sh2.translate(-0.05, 0.02, 0.03);
+  const stackGeo = mergeGeometries([sh1, sh2], false)!;
+  sh1.dispose();
+  sh2.dispose();
+  const stackMesh = new THREE.Mesh(stackGeo, baseSheetMat);
+  stackMesh.receiveShadow = profile.enableShadows;
+  stackMesh.castShadow = profile.enableShadows;
+  paperGroup.add(stackMesh);
 
   // Top floral specimen sheet: strictly non-negative curl + wave so it can NEVER dip below Sheet 2!
-  const paperGeo = new THREE.PlaneGeometry(3.2, 4.26, 28, 32);
+  const paperGeo = new THREE.PlaneGeometry(3.2, 4.26, isLowPoly ? 12 : 24, isLowPoly ? 14 : 28);
   const pp = paperGeo.attributes.position;
   for (let i = 0; i < pp.count; i++) {
     const px = pp.getX(i);
@@ -689,24 +768,33 @@ export function buildStudioRig(
   paperGeo.computeVertexNormals();
   paperGeo.computeBoundingSphere();
 
-  const paperMat = new THREE.MeshStandardMaterial({
-    color: 0xddd0bc,
-    map: assets.sheetMap,
-    roughnessMap: assets.paperRoughness,
-    emissive: 0xede2ce,
-    emissiveMap: assets.sheetMap,
-    emissiveIntensity: 0.14,
-    roughness: 0.98,
-    metalness: 0.0,
-    envMapIntensity: 0.1,
-    side: THREE.DoubleSide,
-  });
+  const paperMat = usePhysical
+    ? new THREE.MeshStandardMaterial({
+        color: 0xddd0bc,
+        map: assets.sheetMap,
+        roughnessMap: assets.paperRoughness,
+        emissive: 0xede2ce,
+        emissiveMap: assets.sheetMap,
+        emissiveIntensity: 0.14,
+        roughness: 0.98,
+        metalness: 0.0,
+        envMapIntensity: 0.1,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshLambertMaterial({
+        color: 0xddd0bc,
+        map: assets.sheetMap,
+        emissive: 0xede2ce,
+        emissiveMap: assets.sheetMap,
+        emissiveIntensity: 0.14,
+        side: THREE.DoubleSide,
+      });
   const paperMesh = new THREE.Mesh(paperGeo, paperMat);
   paperMesh.rotation.x = -Math.PI / 2;
   // Minimum vertex Y is 0.032 — strictly 0.006 clear above Sheet 2 top face (0.026)!
   paperMesh.position.y = 0.032;
-  paperMesh.receiveShadow = true;
-  paperMesh.castShadow = true;
+  paperMesh.receiveShadow = profile.enableShadows;
+  paperMesh.castShadow = profile.enableShadows;
   paperGroup.add(paperMesh);
 
   disposables.push(stackGeo, baseSheetMat, paperGeo, paperMat);
@@ -724,13 +812,13 @@ export function buildStudioRig(
     bevelEnabled: true,
     bevelThickness: 0.026,
     bevelSize: 0.022,
-    bevelSegments: 5,
-    curveSegments: 24,
+    bevelSegments: bevelSegs,
+    curveSegments: curveSegs,
   });
   chassisGeo.center();
   const chassisMesh = new THREE.Mesh(chassisGeo, obsidianFrameMat);
-  chassisMesh.castShadow = true;
-  chassisMesh.receiveShadow = true;
+  chassisMesh.castShadow = profile.enableShadows;
+  chassisMesh.receiveShadow = profile.enableShadows;
   phoneGroup.add(chassisMesh);
 
   const accentRingShape = makeRoundedRectShape(phoneW + 0.046, phoneH + 0.046, phoneR + 0.02);
@@ -739,59 +827,66 @@ export function buildStudioRig(
   const accentGeo = new THREE.ExtrudeGeometry(accentRingShape, {
     depth: 0.032,
     bevelEnabled: false,
-    curveSegments: 20,
+    curveSegments: curveSegs,
   });
   accentGeo.center();
   phoneGroup.add(new THREE.Mesh(accentGeo, bronzeMat));
 
-  const btnPowerGeo = new THREE.BoxGeometry(0.032, 0.42, 0.042);
-  const btnPower = new THREE.Mesh(btnPowerGeo, bronzeMat);
-  btnPower.position.set(phoneW / 2 + 0.025, 0.65, 0);
-  phoneGroup.add(btnPower);
+  // Merge power & volume buttons into 1 single draw call via mergeGeometries
+  const btnPowerPart = new THREE.BoxGeometry(0.032, 0.42, 0.042);
+  btnPowerPart.translate(phoneW / 2 + 0.025, 0.65, 0);
+  const btnVolPart = new THREE.BoxGeometry(0.032, 0.68, 0.042);
+  btnVolPart.translate(-phoneW / 2 - 0.025, 0.72, 0);
+  const sideBtnsGeo = mergeGeometries([btnPowerPart, btnVolPart], false)!;
+  btnPowerPart.dispose();
+  btnVolPart.dispose();
+  phoneGroup.add(new THREE.Mesh(sideBtnsGeo, bronzeMat));
 
-  const btnVolGeo = new THREE.BoxGeometry(0.032, 0.68, 0.042);
-  const btnVol = new THREE.Mesh(btnVolGeo, bronzeMat);
-  btnVol.position.set(-phoneW / 2 - 0.025, 0.72, 0);
-  phoneGroup.add(btnVol);
-
-  const backGeo = new THREE.ShapeGeometry(makeRoundedRectShape(phoneW - 0.08, phoneH - 0.08, phoneR - 0.04), 20);
+  const backGeo = new THREE.ShapeGeometry(
+    makeRoundedRectShape(phoneW - 0.08, phoneH - 0.08, phoneR - 0.04),
+    isLowPoly ? 10 : 18,
+  );
   const backMesh = new THREE.Mesh(backGeo, backGlassMat);
   backMesh.position.z = -phoneD / 2 - 0.027;
   backMesh.rotation.y = Math.PI;
   phoneGroup.add(backMesh);
 
-  const lensGeo = new THREE.CylinderGeometry(0.16, 0.17, 0.05, 24);
-  [1.45, 1.05].forEach((ly) => {
-    const lens = new THREE.Mesh(lensGeo, bronzeMat);
-    lens.rotation.x = Math.PI / 2;
-    lens.position.set(-0.56, ly, -phoneD / 2 - 0.05);
-    phoneGroup.add(lens);
-  });
+  // Repeated rear camera lenses instanced into 1 draw call via InstancedMesh
+  const lensGeo = new THREE.CylinderGeometry(0.16, 0.17, 0.05, isLowPoly ? 12 : 20);
+  const lensInstanced = new THREE.InstancedMesh(lensGeo, bronzeMat, 2);
+  const lensDummy = new THREE.Object3D();
+  lensDummy.rotation.x = Math.PI / 2;
+  lensDummy.position.set(-0.56, 1.45, -phoneD / 2 - 0.05);
+  lensDummy.updateMatrix();
+  lensInstanced.setMatrixAt(0, lensDummy.matrix);
+  lensDummy.position.set(-0.56, 1.05, -phoneD / 2 - 0.05);
+  lensDummy.updateMatrix();
+  lensInstanced.setMatrixAt(1, lensDummy.matrix);
+  lensInstanced.instanceMatrix.needsUpdate = true;
+  phoneGroup.add(lensInstanced);
 
   const screenW = phoneW - 0.12;
   const screenH = phoneH - 0.12;
   const phoneScreenShape = makeRoundedRectShape(screenW, screenH, phoneR - 0.06);
-  const phoneScreenGeo = new THREE.ShapeGeometry(phoneScreenShape, 24);
+  const phoneScreenGeo = new THREE.ShapeGeometry(phoneScreenShape, curveSegs);
   normalizeFaceUVs(phoneScreenGeo, screenW, screenH);
-  const phoneScreenMat = new THREE.MeshStandardMaterial({
-    color: 0x040404,
+  // Zero-lighting MeshBasicMaterial for flat self-lit OLED screen (matches 0.84 exposure, zero glare)
+  const phoneScreenMat = new THREE.MeshBasicMaterial({
+    color: 0xd6d6d6,
     map: phoneTexture,
-    emissive: 0xffffff,
-    emissiveMap: phoneTexture,
-    emissiveIntensity: 0.84,
-    roughness: 0.96,
-    metalness: 0.0,
-    envMapIntensity: 0.0,
+    toneMapped: true,
   });
   const phoneScreenMesh = new THREE.Mesh(phoneScreenGeo, phoneScreenMat);
   phoneScreenMesh.position.z = phoneD / 2 + 0.028;
   phoneGroup.add(phoneScreenMesh);
 
-  const phoneGlassMesh = new THREE.Mesh(phoneScreenGeo, glassFilmMat);
-  phoneGlassMesh.position.z = phoneD / 2 + 0.032;
-  phoneGroup.add(phoneGlassMesh);
+  if (usePhysical) {
+    const phoneGlassMesh = new THREE.Mesh(phoneScreenGeo, glassFilmMat);
+    phoneGlassMesh.position.z = phoneD / 2 + 0.032;
+    phoneGroup.add(phoneGlassMesh);
+  }
 
-  const camGeo = new THREE.CircleGeometry(0.036, 16);
+  const camGeo = new THREE.CircleGeometry(0.036, isLowPoly ? 10 : 14);
   const camMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
   const camDot = new THREE.Mesh(camGeo, camMat);
   camDot.position.set(0, screenH / 2 - 0.14, phoneD / 2 + 0.035);
@@ -800,10 +895,10 @@ export function buildStudioRig(
   disposables.push(
     chassisGeo,
     accentGeo,
-    btnPowerGeo,
-    btnVolGeo,
+    sideBtnsGeo,
     backGeo,
     lensGeo,
+    lensInstanced,
     phoneScreenGeo,
     phoneScreenMat,
     camGeo,
@@ -823,13 +918,13 @@ export function buildStudioRig(
     bevelEnabled: true,
     bevelThickness: 0.026,
     bevelSize: 0.024,
-    bevelSegments: 4,
-    curveSegments: 22,
+    bevelSegments: bevelSegs,
+    curveSegments: curveSegs,
   });
   tabGeo.center();
   const tabBody = new THREE.Mesh(tabGeo, obsidianFrameMat);
-  tabBody.castShadow = true;
-  tabBody.receiveShadow = true;
+  tabBody.castShadow = profile.enableShadows;
+  tabBody.receiveShadow = profile.enableShadows;
   tabletGroup.add(tabBody);
 
   const tabBevelShape = makeRoundedRectShape(tabW + 0.048, tabH + 0.048, tabR + 0.02);
@@ -838,7 +933,7 @@ export function buildStudioRig(
   const tabBevelGeo = new THREE.ExtrudeGeometry(tabBevelShape, {
     depth: 0.028,
     bevelEnabled: false,
-    curveSegments: 20,
+    curveSegments: curveSegs,
   });
   tabBevelGeo.center();
   tabletGroup.add(new THREE.Mesh(tabBevelGeo, bronzeMat));
@@ -847,26 +942,23 @@ export function buildStudioRig(
   const tabScreenH = tabH - 0.22;
   const tabScreenGeo = new THREE.ShapeGeometry(
     makeRoundedRectShape(tabScreenW, tabScreenH, tabR - 0.07),
-    22,
+    curveSegs,
   );
   normalizeFaceUVs(tabScreenGeo, tabScreenW, tabScreenH);
-  const tabScreenMat = new THREE.MeshStandardMaterial({
-    color: 0x040404,
+  const tabScreenMat = new THREE.MeshBasicMaterial({
+    color: 0xd6d6d6,
     map: tabletTexture,
-    emissive: 0xffffff,
-    emissiveMap: tabletTexture,
-    emissiveIntensity: 0.84,
-    roughness: 0.96,
-    metalness: 0.0,
-    envMapIntensity: 0.0,
+    toneMapped: true,
   });
   const tabletScreenMesh = new THREE.Mesh(tabScreenGeo, tabScreenMat);
   tabletScreenMesh.position.z = tabD / 2 + 0.028;
   tabletGroup.add(tabletScreenMesh);
 
-  const tabGlassMesh = new THREE.Mesh(tabScreenGeo, glassFilmMat);
-  tabGlassMesh.position.z = tabD / 2 + 0.032;
-  tabletGroup.add(tabGlassMesh);
+  if (usePhysical) {
+    const tabGlassMesh = new THREE.Mesh(tabScreenGeo, glassFilmMat);
+    tabGlassMesh.position.z = tabD / 2 + 0.032;
+    tabletGroup.add(tabGlassMesh);
+  }
 
   disposables.push(tabGeo, tabBevelGeo, tabScreenGeo, tabScreenMat);
 

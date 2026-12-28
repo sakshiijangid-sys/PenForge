@@ -32,13 +32,6 @@ function easeInOutQuart(t: number): number {
   return x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2;
 }
 
-function easeOutBackSoft(t: number): number {
-  const x = clamp01(t);
-  const c1 = 1.05;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-}
-
 function drawFourPointSparkle(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -232,10 +225,20 @@ export class PenForgeScreenRenderer {
   private dipQuillSprite: HTMLCanvasElement | null = null;
   private writeQuillSprite: HTMLCanvasElement | null = null;
   private lastT = -1;
+  private lastUploadMs = 0;
+  private minUpdateMs: number;
+  private onAssetReady?: () => void;
   private needsRedraw = true;
 
-  constructor(sheetCanvas: HTMLCanvasElement, maxAniso: number) {
+  constructor(
+    sheetCanvas: HTMLCanvasElement,
+    maxAniso: number,
+    minUpdateMs = 16,
+    onAssetReady?: () => void,
+  ) {
     this.sheetCanvas = sheetCanvas;
+    this.minUpdateMs = minUpdateMs;
+    this.onAssetReady = onAssetReady;
 
     this.phoneCanvas = document.createElement('canvas');
     this.phoneCanvas.width = PHONE_W;
@@ -253,13 +256,20 @@ export class PenForgeScreenRenderer {
     this.wordmarkCanvas.height = 220;
     this.wordmarkCtx = this.wordmarkCanvas.getContext('2d')!;
 
+    // Dynamic 2D screen textures skip mipmap regeneration on every upload (major mobile GPU win)
     this.phoneTexture = new THREE.CanvasTexture(this.phoneCanvas);
     this.phoneTexture.colorSpace = THREE.SRGBColorSpace;
     this.phoneTexture.anisotropy = maxAniso;
+    this.phoneTexture.generateMipmaps = false;
+    this.phoneTexture.minFilter = THREE.LinearFilter;
+    this.phoneTexture.magFilter = THREE.LinearFilter;
 
     this.tabletTexture = new THREE.CanvasTexture(this.tabletCanvas);
     this.tabletTexture.colorSpace = THREE.SRGBColorSpace;
     this.tabletTexture.anisotropy = maxAniso;
+    this.tabletTexture.generateMipmaps = false;
+    this.tabletTexture.minFilter = THREE.LinearFilter;
+    this.tabletTexture.magFilter = THREE.LinearFilter;
 
     this.preloadAssets();
 
@@ -267,6 +277,7 @@ export class PenForgeScreenRenderer {
       document.fonts.ready.then(() => {
         this.wordmarkReady = false;
         this.needsRedraw = true;
+        this.onAssetReady?.();
       });
     }
   }
@@ -298,6 +309,7 @@ export class PenForgeScreenRenderer {
           this.buildWriteSprite(img);
         }
         this.needsRedraw = true;
+        this.onAssetReady?.();
       };
       img.src = src;
       this.images.set(key, img);
@@ -394,12 +406,14 @@ export class PenForgeScreenRenderer {
     );
   }
 
-  public update(t: number): void {
-    // Skip redundant 2D->GPU canvas uploads when timeline hasn't meaningfully moved
-    if (!this.needsRedraw && Math.abs(t - this.lastT) < 0.0012) {
-      return;
+  public update(t: number, nowMs = performance.now()): void {
+    // Skip redundant 2D->GPU canvas uploads when timeline hasn't meaningfully moved or throttled on mobile
+    if (!this.needsRedraw) {
+      if (Math.abs(t - this.lastT) < 0.0012) return;
+      if (nowMs - this.lastUploadMs < this.minUpdateMs) return;
     }
     this.lastT = t;
+    this.lastUploadMs = nowMs;
     this.needsRedraw = false;
 
     // Route exact screen animation state for both devices across the 72s 8-scene timeline

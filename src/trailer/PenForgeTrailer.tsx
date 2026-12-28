@@ -7,6 +7,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { detectPerformanceProfile } from './performanceProfile';
 import { createProceduralAssets } from './proceduralAssets';
 import { TRAILER_DURATION } from './scenes';
 import { PenForgeScreenRenderer } from './screenRenderer';
@@ -398,24 +399,12 @@ export function PenForgeTrailer({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = (() => {
-      try {
-        const probe = document.createElement('canvas').getContext('webgl2');
-        if (!probe) return true;
-        const ext = probe.getExtension('WEBGL_debug_renderer_info');
-        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-        const gpu = String(probe.getParameter(param));
-        probe.getExtension('WEBGL_lose_context')?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-      } catch {
-        return true;
-      }
-    })();
+    const profile = detectPerformanceProfile();
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: profile.antialias,
         alpha: true,
         powerPreference: 'high-performance',
       });
@@ -432,9 +421,12 @@ export function PenForgeTrailer({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.84;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.dprCap));
+    renderer.shadowMap.enabled = profile.enableShadows;
+    renderer.shadowMap.type = profile.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Manual shadow updates prevent re-rendering shadow maps when scene is idle
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = profile.enableShadows;
     renderer.setSize(initW, initH);
 
     container.innerHTML = '';
@@ -458,27 +450,28 @@ export function PenForgeTrailer({
     const camera = new THREE.PerspectiveCamera(layout.fov, initW / initH, 0.1, 100);
 
     // ── CALM, VELVET SIDE & REAR SCULPTING STUDIO RIG (Zero Shine / Zero Front Washout) ──
-    const hemi = new THREE.HemisphereLight(0xb2a898, 0x1e160f, 0.28);
+    const hemi = new THREE.HemisphereLight(0xb2a898, 0x1e160f, profile.isMobile ? 0.42 : 0.28);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xeed7b6, 1.08);
+    const keyLight = new THREE.DirectionalLight(0xeed7b6, profile.isMobile ? 1.18 : 1.08);
     keyLight.position.set(9.5, 9.2, -3.2);
-    keyLight.castShadow = !isSoftwareGl;
-    const shadowSize = initW >= 900 ? 2048 : 1024;
-    keyLight.shadow.mapSize.set(shadowSize, shadowSize);
-    keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 30;
-    const d = 11;
-    keyLight.shadow.camera.left = -d;
-    keyLight.shadow.camera.right = d;
-    keyLight.shadow.camera.top = d;
-    keyLight.shadow.camera.bottom = -d;
-    keyLight.shadow.bias = -0.00035;
-    keyLight.shadow.normalBias = 0.022;
-    keyLight.shadow.radius = 3;
+    keyLight.castShadow = profile.enableShadows;
+    if (profile.enableShadows) {
+      keyLight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+      keyLight.shadow.camera.near = 1;
+      keyLight.shadow.camera.far = 30;
+      const d = 11;
+      keyLight.shadow.camera.left = -d;
+      keyLight.shadow.camera.right = d;
+      keyLight.shadow.camera.top = d;
+      keyLight.shadow.camera.bottom = -d;
+      keyLight.shadow.bias = -0.00045;
+      keyLight.shadow.normalBias = 0.024;
+      keyLight.shadow.radius = profile.isMobile ? 2 : 3;
+    }
     scene.add(keyLight);
 
-    const sideFill = new THREE.DirectionalLight(0xb4c2d4, 0.42);
+    const sideFill = new THREE.DirectionalLight(0xb4c2d4, profile.isMobile ? 0.48 : 0.42);
     sideFill.position.set(-9.5, 4.8, -2.0);
     scene.add(sideFill);
 
@@ -490,7 +483,8 @@ export function PenForgeTrailer({
     rimRight.position.set(6.8, 4.8, -6.8);
     scene.add(rimRight);
 
-    if (!isSoftwareGl) {
+    // LTC RectAreaLights enabled on desktop hardware GPUs only (expensive on mobile tile GPUs)
+    if (profile.useRectAreaLights) {
       RectAreaLightUniformsLib.init();
 
       const overheadSoftbox = new THREE.RectAreaLight(0xe8d9c0, 0.72, 14, 5);
@@ -509,16 +503,24 @@ export function PenForgeTrailer({
       scene.add(rightRimCard);
     }
 
-    const assets = createProceduralAssets(renderer);
+    let requestRenderRef: () => void = () => {};
+    const onAssetReady = () => {
+      if (profile.enableShadows) renderer.shadowMap.needsUpdate = true;
+      requestRenderRef();
+    };
+
+    const assets = createProceduralAssets(renderer, profile, onAssetReady);
     const screenRenderer = new PenForgeScreenRenderer(
       assets.sheetCanvas,
-      renderer.capabilities.getMaxAnisotropy(),
+      Math.min(renderer.capabilities.getMaxAnisotropy(), profile.anisotropyCap),
+      profile.screenUpdateMinMs,
+      onAssetReady,
     );
     const rig = buildStudioRig(
       assets,
       screenRenderer.phoneTexture,
       screenRenderer.tabletTexture,
-      isSoftwareGl,
+      profile,
     );
     const baseBackdropOpacities = rig.backdropMaterials.map((m) => m.opacity);
 
@@ -660,18 +662,18 @@ export function PenForgeTrailer({
     tl.to(camOrbit, { x: 0.2, y: 2.52, lookX: 0.25, duration: 8.0, ease: 'power1.inOut' }, 63.5);
     tl.to(sceneFade, { exposure: 0.82, duration: 2.2, ease: 'power2.in' }, 69.8);
 
-    // ── HDR MSAA EFFECT COMPOSER (Hardware GPUs Only; Alpha-Safe for Rising Footer) ──
+    // ── HDR MSAA EFFECT COMPOSER (Desktop Hardware GPUs Only; Disabled on Mobile/Low) ──
     let composer: EffectComposer | null = null;
     let composerTarget: THREE.WebGLRenderTarget | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let cinemaPass: ShaderPass | null = null;
     let outputPass: OutputPass | null = null;
 
-    if (!isSoftwareGl) {
+    if (profile.usePostProcessing) {
       const gl2 = renderer.getContext();
       const supportsMsaa =
         typeof WebGL2RenderingContext !== 'undefined' && gl2 instanceof WebGL2RenderingContext;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, profile.dprCap);
       composerTarget = new THREE.WebGLRenderTarget(initW * dpr, initH * dpr, {
         type: THREE.HalfFloatType,
         samples: supportsMsaa ? 4 : 0,
@@ -705,11 +707,61 @@ export function PenForgeTrailer({
       renderer.compile(scene, camera);
     }
 
-    const handleResize = () => {
-      if (!container) return;
+    // ── THROTTLED RESIZE, PASSIVE INPUT & VISIBILITY-AWARE ON-DEMAND RENDER LOOP ──
+    let frameId = 0;
+    let resizeRafId = 0;
+    let disposed = false;
+    let loopActive = false;
+    let dirty = true;
+    let isHidden = typeof document !== 'undefined' ? document.hidden : false;
+    let currentTime = 0;
+    let prevTime = 0;
+    let smoothVelocity = 0;
+    let footerBlend = 0;
+    let lastReport = 0;
+    let lastShadowTime = -1;
+    let lastShadowDeskY = -99;
+    let smoothDist = 11.0;
+    let smoothLookX = 0;
+    let smoothLookY = 1.6;
+    let smoothLookZ = 0;
+    let posesInitialized = false;
+    const smoothPhone = { x: 0.12, y: PAD_TOP_Y + 0.16, z: 0.35, rx: -Math.PI / 2, ry: 0, rz: 0, s: 1 };
+    const smoothTablet = { x: -10.5, y: 2.55, z: -2.4, rx: 0, ry: 0.28, rz: 0, s: 0.82 };
+    const clock = new THREE.Clock();
+
+    function scheduleNextFrame() {
+      if (disposed || isHidden || loopActive) return;
+      loopActive = true;
+      if (profile.isSoftwareGl) {
+        afterDraw(() => {
+          loopActive = false;
+          tick();
+        });
+      } else {
+        frameId = requestAnimationFrame(() => {
+          loopActive = false;
+          tick();
+        });
+      }
+    }
+
+    function requestRender() {
+      dirty = true;
+      if (!isHidden && !disposed && !loopActive) {
+        // Clamp clock delta cleanly when waking from idle so animations never jump
+        clock.getDelta();
+        scheduleNextFrame();
+      }
+    }
+    requestRenderRef = requestRender;
+
+    const applyResize = () => {
+      resizeRafId = 0;
+      if (!container || disposed) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
-      const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, profile.dprCap);
       layout = getLayoutMode(w, h);
       camera.fov = layout.fov;
       camera.aspect = layout.aspect;
@@ -724,42 +776,53 @@ export function PenForgeTrailer({
       if (bloomPass) {
         bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
       }
+      requestRender();
     };
-    window.addEventListener('resize', handleResize);
+
+    const handleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = requestAnimationFrame(applyResize);
+    };
+    window.addEventListener('resize', handleResize, { passive: true });
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
     resizeObserver?.observe(container);
 
-    // Subtle pointer parallax micro-interaction (weighted studio camera feel)
+    // Subtle pointer parallax micro-interaction (weighted studio camera feel, passive)
     const pointerTarget = { x: 0, y: 0 };
     const pointerSmooth = { x: 0, y: 0 };
     const handlePointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       pointerTarget.x = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       pointerTarget.y = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+      requestRender();
     };
     const handlePointerLeave = () => {
       pointerTarget.x = 0;
       pointerTarget.y = 0;
+      requestRender();
     };
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    document.addEventListener('pointerleave', handlePointerLeave);
+    const handleScrollOrTouch = () => {
+      requestRender();
+    };
+    const handleVisibilityChange = () => {
+      isHidden = document.hidden;
+      if (isHidden) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        loopActive = false;
+      } else {
+        clock.getDelta();
+        requestRender();
+      }
+    };
 
-    let frameId = 0;
-    let disposed = false;
-    let currentTime = 0;
-    let prevTime = 0;
-    let smoothVelocity = 0;
-    let footerBlend = 0;
-    let lastReport = 0;
-    let smoothDist = 11.0;
-    let smoothLookX = 0;
-    let smoothLookY = 1.6;
-    let smoothLookZ = 0;
-    let posesInitialized = false;
-    const smoothPhone = { x: 0.12, y: PAD_TOP_Y + 0.16, z: 0.35, rx: -Math.PI / 2, ry: 0, rz: 0, s: 1 };
-    const smoothTablet = { x: -10.5, y: 2.55, z: -2.4, rx: 0, ry: 0.28, rz: 0, s: 0.82 };
-    const clock = new THREE.Clock();
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('scroll', handleScrollOrTouch, { passive: true });
+    window.addEventListener('touchstart', handleScrollOrTouch, { passive: true });
+    window.addEventListener('touchmove', handleScrollOrTouch, { passive: true });
+    document.addEventListener('pointerleave', handlePointerLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -770,7 +833,11 @@ export function PenForgeTrailer({
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (disposed) return;
+        if (disposed || isHidden) {
+          loopActive = false;
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
         const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (status === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
@@ -783,18 +850,19 @@ export function PenForgeTrailer({
     }
 
     function tick() {
-      if (disposed) return;
+      if (disposed || isHidden) return;
+      const nowMs = performance.now();
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
 
       const targetTime = Math.max(0, Math.min(1, scrollProgressRef.current)) * TRAILER_DURATION;
       prevTime = currentTime;
-      currentTime = THREE.MathUtils.damp(currentTime, targetTime, 4.2, dt);
+      currentTime = THREE.MathUtils.damp(currentTime, targetTime, profile.isMobile ? 6.2 : 4.2, dt);
       const rawVel = dt > 0.0001 ? THREE.MathUtils.clamp((currentTime - prevTime) / dt, -24, 24) : 0;
       smoothVelocity = THREE.MathUtils.damp(smoothVelocity, rawVel, 5.5, dt);
 
       const targetFooter = Math.max(0, Math.min(1, footerProgressRef.current));
-      footerBlend = THREE.MathUtils.damp(footerBlend, targetFooter, 4.8, dt);
+      footerBlend = THREE.MathUtils.damp(footerBlend, targetFooter, profile.isMobile ? 6.2 : 4.8, dt);
 
       pointerSmooth.x = THREE.MathUtils.damp(pointerSmooth.x, pointerTarget.x, 3.8, dt);
       pointerSmooth.y = THREE.MathUtils.damp(pointerSmooth.y, pointerTarget.y, 3.8, dt);
@@ -932,7 +1000,7 @@ export function PenForgeTrailer({
         Object.assign(smoothTablet, { x: tx, y: ty, z: tz, rx: tabletPose.rx, ry: tryRot, rz: tabletPose.rz, s: ts });
         posesInitialized = true;
       } else {
-        const poseLambda = 7.2;
+        const poseLambda = profile.isMobile ? 9.0 : 7.2;
         smoothPhone.x = THREE.MathUtils.damp(smoothPhone.x, px, poseLambda, dt);
         smoothPhone.y = THREE.MathUtils.damp(smoothPhone.y, py, poseLambda, dt);
         smoothPhone.z = THREE.MathUtils.damp(smoothPhone.z, pz, poseLambda, dt);
@@ -950,10 +1018,10 @@ export function PenForgeTrailer({
         smoothTablet.s = THREE.MathUtils.damp(smoothTablet.s, ts, poseLambda, dt);
       }
 
-      // Subtle breathing float + damped pointer tilt (disabled when resting flat on desk in S1/S5)
+      // Subtle breathing float + damped pointer tilt (disabled on desk and reduced-motion/mobile idle)
       const inOverhead = currentTime >= 36.5 && currentTime < 45.4;
       const onDesk = currentTime < 2.2 || inOverhead;
-      const hoverWeight = onDesk ? 0 : 1;
+      const hoverWeight = onDesk || profile.prefersReducedMotion || profile.onDemandIdle ? 0 : 1;
       const pointerWeight = 1 - footerBlend * 0.85;
       const phoneBreathY = Math.sin(elapsed * 0.95) * 0.045 * hoverWeight;
       const phoneTiltY = pointerSmooth.x * 0.095 * pointerWeight * hoverWeight;
@@ -979,7 +1047,6 @@ export function PenForgeTrailer({
       rig.tabletGroup.scale.setScalar(smoothTablet.s);
 
       // ── REAL-TIME PHYSICAL NON-INTERSECTION CONSTRAINTS ──
-      // 1. Keep paper stack and inkwell strictly above desk & leather pad even during easing transitions
       enforceDeskClearance(
         rig.paperGroup,
         rig.paperLocalBox,
@@ -998,8 +1065,6 @@ export function PenForgeTrailer({
         null,
         0.0,
       );
-
-      // 2. Prevent ANY corner (bevel, button, or rear lens) of phone or tablet from intersecting desk, pad, or paper
       enforceDeskClearance(
         rig.phoneGroup,
         rig.phoneLocalBox,
@@ -1020,8 +1085,6 @@ export function PenForgeTrailer({
           0.015,
         );
       }
-
-      // 3. Prevent spinning tablet and phone from ever slicing through each other along Z
       enforceDeviceSeparation(
         rig.phoneGroup,
         _phoneWorldBox,
@@ -1043,27 +1106,26 @@ export function PenForgeTrailer({
         ) * framing.zoomScale;
       const footerFitDist = isPortrait ? 12.8 : isTablet ? 12.2 : 12.6;
       const targetDist = THREE.MathUtils.lerp(baseFitDist, footerFitDist, footerBlend);
-      smoothDist = THREE.MathUtils.damp(smoothDist, targetDist, 4.4, dt);
+      smoothDist = THREE.MathUtils.damp(smoothDist, targetDist, profile.isMobile ? 6.2 : 4.4, dt);
 
       const baseLookX = isPortrait ? 0 : framing.cx + camOrbit.lookX * 0.25;
       const baseLookY = framing.cy + layout.yBias;
       const footerLookY = isPortrait ? 0.92 : isTablet ? 0.78 : 0.72;
       const targetLookX = THREE.MathUtils.lerp(baseLookX, 0, footerBlend);
       const targetLookY = THREE.MathUtils.lerp(baseLookY, footerLookY, footerBlend);
-      // Shift look target back on desk during Scene 5 so paper + phone sit cleanly BELOW the top headline
       const targetLookZ = inOverhead ? (isPortrait ? -1.4 : -1.05) : 0;
-      smoothLookX = THREE.MathUtils.damp(smoothLookX, targetLookX, 4.4, dt);
-      smoothLookY = THREE.MathUtils.damp(smoothLookY, targetLookY, 4.4, dt);
-      smoothLookZ = THREE.MathUtils.damp(smoothLookZ, targetLookZ, 4.4, dt);
+      smoothLookX = THREE.MathUtils.damp(smoothLookX, targetLookX, profile.isMobile ? 6.2 : 4.4, dt);
+      smoothLookY = THREE.MathUtils.damp(smoothLookY, targetLookY, profile.isMobile ? 6.2 : 4.4, dt);
+      smoothLookZ = THREE.MathUtils.damp(smoothLookZ, targetLookZ, profile.isMobile ? 6.2 : 4.4, dt);
 
       const elevY = inOverhead
         ? smoothLookY + smoothDist * 0.62
         : THREE.MathUtils.lerp(smoothLookY + (camOrbit.y - framing.cy) * 0.42 + 0.14, smoothLookY + 0.45, footerBlend);
 
-      const camParallaxX = pointerSmooth.x * (isPortrait ? 0.08 : 0.36) * pointerWeight;
-      const camParallaxY = -pointerSmooth.y * (isPortrait ? 0.05 : 0.22) * pointerWeight * (inOverhead ? 0.25 : 1);
-      const camBreathX = Math.sin(elapsed * 0.38) * 0.05 * (1 - footerBlend * 0.5);
-      const camBreathY = Math.cos(elapsed * 0.29) * 0.035 * (1 - footerBlend * 0.5);
+      const camParallaxX = pointerSmooth.x * (isPortrait ? 0.08 : 0.36) * pointerWeight * hoverWeight;
+      const camParallaxY = -pointerSmooth.y * (isPortrait ? 0.05 : 0.22) * pointerWeight * hoverWeight;
+      const camBreathX = Math.sin(elapsed * 0.38) * 0.05 * (1 - footerBlend * 0.5) * hoverWeight;
+      const camBreathY = Math.cos(elapsed * 0.29) * 0.035 * (1 - footerBlend * 0.5) * hoverWeight;
 
       camera.position.set(
         smoothLookX + camOrbit.x * (isPortrait ? 0.22 : 0.68) * (1 - footerBlend * 0.9) + camParallaxX + camBreathX,
@@ -1071,13 +1133,23 @@ export function PenForgeTrailer({
         smoothDist * (inOverhead ? 0.86 : 1.0),
       );
       camera.lookAt(smoothLookX, smoothLookY, smoothLookZ);
-      // Subtle scroll-velocity damped banking roll for weighty cinematic feel
       const bankRoll = THREE.MathUtils.clamp(smoothVelocity * 0.0012, -0.016, 0.016) * (1 - footerBlend);
       camera.rotation.z += bankRoll;
 
       renderer.toneMappingExposure = sceneFade.exposure;
 
-      screenRenderer.update(currentTime);
+      screenRenderer.update(currentTime, nowMs);
+
+      // Update shadows manually only when desk is visible and poses changed
+      if (
+        profile.enableShadows &&
+        deskPose.y > -5.5 &&
+        (Math.abs(currentTime - lastShadowTime) > 0.015 || Math.abs(deskPose.y - lastShadowDeskY) > 0.01)
+      ) {
+        renderer.shadowMap.needsUpdate = true;
+        lastShadowTime = currentTime;
+        lastShadowDeskY = deskPose.y;
+      }
 
       if (composer && cinemaPass) {
         cinemaPass.uniforms.uTime.value = elapsed;
@@ -1088,15 +1160,28 @@ export function PenForgeTrailer({
         renderer.render(scene, camera);
       }
 
-      if (elapsed - lastReport > 0.05) {
-        lastReport = elapsed;
+      if (nowMs - lastReport > 55) {
+        lastReport = nowMs;
         onTimeUpdateRef.current(currentTime);
       }
 
-      if (isSoftwareGl) {
-        afterDraw(tick);
-      } else {
-        frameId = requestAnimationFrame(tick);
+      // Check whether any damped animation is still settling
+      const stillSettling =
+        Math.abs(targetTime - currentTime) > 0.012 ||
+        Math.abs(targetFooter - footerBlend) > 0.003 ||
+        Math.abs(pointerTarget.x - pointerSmooth.x) > 0.004 ||
+        Math.abs(pointerTarget.y - pointerSmooth.y) > 0.004 ||
+        Math.abs(targetDist - smoothDist) > 0.012 ||
+        Math.abs(px - smoothPhone.x) > 0.004 ||
+        Math.abs(py - smoothPhone.y) > 0.004 ||
+        Math.abs(tx - smoothTablet.x) > 0.004 ||
+        Math.abs(ty - smoothTablet.y) > 0.004 ||
+        dirty;
+      dirty = false;
+
+      // On mobile/low profiles, pause RAF completely when idle to eliminate battery drain & lag
+      if (!profile.onDemandIdle || stillSettling) {
+        scheduleNextFrame();
       }
     }
 
@@ -1105,10 +1190,15 @@ export function PenForgeTrailer({
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
+      cancelAnimationFrame(resizeRafId);
       clearTimeout(frameId);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('scroll', handleScrollOrTouch);
+      window.removeEventListener('touchstart', handleScrollOrTouch);
+      window.removeEventListener('touchmove', handleScrollOrTouch);
       document.removeEventListener('pointerleave', handlePointerLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       resizeObserver?.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       tl.kill();

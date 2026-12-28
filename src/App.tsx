@@ -17,8 +17,13 @@ export default function App() {
 
   const activeScene = useMemo(() => getSceneAtTime(time), [time]);
 
+  const lastFooterFadeRef = useRef(0);
+
   useEffect(() => {
+    let rafId = 0;
+
     const updateScroll = () => {
+      rafId = 0;
       const footerEl = document.getElementById('site-footer');
       const footerH = footerEl ? footerEl.offsetHeight : 0;
       const trackHeight = Math.max(
@@ -29,22 +34,38 @@ export default function App() {
 
       if (footerEl) {
         const rect = footerEl.getBoundingClientRect();
-        // Smooth 0 -> 1 ramp as footer slides UP behind the floating 3D devices
         const enterRatio = (window.innerHeight - rect.top) / Math.max(1, window.innerHeight);
         const clamped = Math.max(0, Math.min(1, enterRatio));
         footerProgressRef.current = clamped;
-        setFooterFade(clamped);
+        if (
+          Math.abs(clamped - lastFooterFadeRef.current) > 0.005 ||
+          (clamped === 0 && lastFooterFadeRef.current !== 0) ||
+          (clamped === 1 && lastFooterFadeRef.current !== 1)
+        ) {
+          lastFooterFadeRef.current = clamped;
+          setFooterFade(clamped);
+        }
       } else {
         footerProgressRef.current = 0;
-        setFooterFade(0);
+        if (lastFooterFadeRef.current !== 0) {
+          lastFooterFadeRef.current = 0;
+          setFooterFade(0);
+        }
       }
     };
+
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(updateScroll);
+    };
+
     updateScroll();
-    window.addEventListener('scroll', updateScroll, { passive: true });
-    window.addEventListener('resize', updateScroll);
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
     return () => {
-      window.removeEventListener('scroll', updateScroll);
-      window.removeEventListener('resize', updateScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
     };
   }, []);
 
